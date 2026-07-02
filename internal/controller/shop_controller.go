@@ -1166,10 +1166,12 @@ func (r *ShopReconciler) sendDiscordMessage(webhookURL, message string) error {
 	if err != nil {
 		return fmt.Errorf("failed to send Discord message: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("Discord API returned unexpected status %d", resp.StatusCode)
+		return fmt.Errorf("discord API returned unexpected status %d", resp.StatusCode)
 	}
 	return nil
 }

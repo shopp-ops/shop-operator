@@ -86,10 +86,12 @@ func (r *DiscordChannelReconciler) validateWebhook(webHookUrl string) error {
 		return fmt.Errorf("cannot reach Discord API: %w", err)
 	}
 
-	defer resp.Body.Close()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Discord API: %d Status Code", resp.StatusCode)
+		return fmt.Errorf("discord API returned status code %d", resp.StatusCode)
 	}
 	return nil
 }
