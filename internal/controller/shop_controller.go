@@ -35,6 +35,10 @@ const (
 	webContainerPort int32 = 3000
 	servicePort      int32 = 80
 
+	// defaultOTELEndpoint is the OTLP receiver apps export traces to when the
+	// operator is not configured with an explicit endpoint.
+	defaultOTELEndpoint = "http://alloy.observability.svc:4318"
+
 	mongoAppDatabase      = "shop"
 	mongoAuthDB           = "admin"
 	mongoUsername         = "shop"
@@ -53,6 +57,11 @@ var (
 		Group:   "mongodbcommunity.mongodb.com",
 		Version: "v1",
 		Kind:    "MongoDBCommunity",
+	}
+	serviceMonitorGVK = schema.GroupVersionKind{
+		Group:   "monitoring.coreos.com",
+		Version: "v1",
+		Kind:    "ServiceMonitor",
 	}
 )
 
@@ -74,6 +83,9 @@ type deploymentConfig struct {
 type ShopReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+	// OTELEndpoint is the OTLP endpoint injected into shop pods. Empty falls
+	// back to defaultOTELEndpoint.
+	OTELEndpoint string
 }
 
 // +kubebuilder:rbac:groups=shopops.com,resources=shops,verbs=get;list;watch;create;update;patch;delete
@@ -89,6 +101,7 @@ type ShopReconciler struct {
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=mongodbcommunity.mongodb.com,resources=mongodbcommunity,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -188,6 +201,11 @@ func (r *ShopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 
 	if err := r.reconcileService(ctx, shop, r.webServiceName(shop), webContainerPort, r.labelsForWeb(shop), r.selectorLabelsForWeb(shop)); err != nil {
 		logger.Error(err, "Failed to reconcile Web Service")
+		return ctrl.Result{}, err
+	}
+
+	if err := r.reconcileServiceMonitor(ctx, shop); err != nil {
+		logger.Error(err, "Failed to reconcile ServiceMonitor")
 		return ctrl.Result{}, err
 	}
 
@@ -1238,7 +1256,75 @@ func (r *ShopReconciler) apiEnvVars(shop *shopopsv1.Shop, walletAddress string) 
 		{Name: "WALLET_ADDRESS", Value: walletAddress},
 		{Name: "SHOP_NAME", Value: r.displayName(shop)},
 		{Name: "DB_MODE", Value: string(shop.Spec.Database.Type)},
+		{Name: "OTEL_EXPORTER_OTLP_ENDPOINT", Value: r.otelEndpoint()},
+		{Name: "OTEL_EXPORTER_OTLP_PROTOCOL", Value: "http/protobuf"},
+		{Name: "OTEL_SERVICE_NAME", Value: fmt.Sprintf("shop-%s", shop.Name)},
+		{Name: "OTEL_RESOURCE_ATTRIBUTES", Value: fmt.Sprintf("shop=%s,service.namespace=%s", shop.Name, shop.Namespace)},
 	}
+}
+
+// otelEndpoint returns the configured OTLP endpoint or the default.
+func (r *ShopReconciler) otelEndpoint() string {
+	if r.OTELEndpoint != "" {
+		return r.OTELEndpoint
+	}
+	return defaultOTELEndpoint
+}
+
+// desiredServiceMonitor returns an empty ServiceMonitor with GVK/name/namespace set.
+func (r *ShopReconciler) desiredServiceMonitor(shop *shopopsv1.Shop) *unstructured.Unstructured {
+	sm := &unstructured.Unstructured{}
+	sm.SetGroupVersionKind(serviceMonitorGVK)
+	sm.SetName(r.apiServiceName(shop))
+	sm.SetNamespace(shop.Namespace)
+	return sm
+}
+
+// reconcileServiceMonitor emits a ServiceMonitor selecting the shop's API
+// Service so Prometheus scrapes its /metrics endpoint. It is a no-op when the
+// Prometheus-Operator CRDs are absent.
+func (r *ShopReconciler) reconcileServiceMonitor(ctx context.Context, shop *shopopsv1.Shop) error {
+	selectors := r.selectorLabelsForApi(shop)
+	matchLabels := make(map[string]any, len(selectors))
+	for k, v := range selectors {
+		matchLabels[k] = v
+	}
+
+	sm := r.desiredServiceMonitor(shop)
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sm, func() error {
+		if err := controllerutil.SetControllerReference(shop, sm, r.Scheme); err != nil {
+			return err
+		}
+
+		labels := sm.GetLabels()
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		maps.Copy(labels, r.labelsForApi(shop))
+		sm.SetLabels(labels)
+
+		sm.Object["spec"] = map[string]any{
+			"selector": map[string]any{
+				"matchLabels": matchLabels,
+			},
+			"endpoints": []any{
+				map[string]any{
+					"port":     "http",
+					"path":     "/metrics",
+					"interval": "30s",
+				},
+			},
+		}
+		return nil
+	})
+	if err != nil {
+		if apimeta.IsNoMatchError(err) {
+			// Prometheus-Operator CRDs are not installed; skip without failing.
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func (r *ShopReconciler) labelsForShop(shop *shopopsv1.Shop) map[string]string {
