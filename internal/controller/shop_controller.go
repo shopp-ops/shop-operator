@@ -1,9 +1,12 @@
 package controller
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/url"
 	"reflect"
 	"time"
@@ -212,6 +215,10 @@ func (r *ShopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	if err := r.reconcileIngress(ctx, shop); err != nil {
 		logger.Error(err, "Failed to reconcile Ingress")
 		return ctrl.Result{}, err
+	}
+
+	if err := r.reconcileDiscordChannel(ctx, shop); err != nil {
+		logger.Error(err, "Failed to send Discord notification")
 	}
 
 	if err := r.reconcileStatus(ctx, shop, apiDeployment, databaseCondition, activeDB, resolvedWalletAddress, walletCondition); err != nil {
@@ -1095,6 +1102,76 @@ func (r *ShopReconciler) reconcileIngress(ctx context.Context, shop *shopopsv1.S
 	})
 
 	return err
+}
+
+func (r *ShopReconciler) reconcileDiscordChannel(ctx context.Context, shop *shopopsv1.Shop) error {
+	logger := log.FromContext(ctx)
+
+	if shop.Spec.DiscordChannelRef == "" {
+		return nil
+	}
+
+	if shop.Annotations["shopops.com/discord-notified"] == "true" {
+		return nil
+	}
+
+	dc := &shopopsv1.DiscordChannel{}
+	if err := r.Get(ctx, types.NamespacedName{
+		Name:      shop.Spec.DiscordChannelRef,
+		Namespace: shop.Namespace,
+	}, dc); err != nil {
+		return fmt.Errorf("failed to get DiscordChannel %s: %w", shop.Spec.DiscordChannelRef, err)
+	}
+
+	for _, c := range dc.Status.Conditions {
+		if c.Type == "Ready" && c.Status != metav1.ConditionTrue {
+			logger.Info("DiscordChannel not ready yet, skipping notification", "discordChannel", dc.Name)
+			return nil
+		}
+	}
+
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, types.NamespacedName{
+		Name:      fmt.Sprintf("discord-%s", dc.Name),
+		Namespace: dc.Namespace,
+	}, secret); err != nil {
+		return fmt.Errorf("failed to get Discord webhook secret: %w", err)
+	}
+
+	webhookURL := string(secret.Data["webhook_url"])
+	if webhookURL == "" {
+		return fmt.Errorf("webhookURL missing from secret")
+	}
+
+	if err := r.sendDiscordMessage(webhookURL, fmt.Sprintf("Shop **%s** has been created!", shop.Spec.Name)); err != nil {
+		return err
+	}
+
+	if shop.Annotations == nil {
+		shop.Annotations = map[string]string{}
+	}
+	shop.Annotations["shopops.com/discord-notified"] = "true"
+	return r.Update(ctx, shop)
+}
+
+func (r *ShopReconciler) sendDiscordMessage(webhookURL, message string) error {
+	payload, err := json.Marshal(map[string]string{
+		"content": message,
+	})
+	if err != nil {
+		return err
+	}
+
+	resp, err := http.Post(webhookURL, "application/json", bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("failed to send Discord message: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("Discord API returned unexpected status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func (r *ShopReconciler) reconcileStatus(ctx context.Context, shop *shopopsv1.Shop, deployment *appsv1.Deployment, databaseCondition metav1.Condition, activeDB shopopsv1.DatabaseType, walletAddress string, walletCondition metav1.Condition) error {
