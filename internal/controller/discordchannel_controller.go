@@ -83,7 +83,7 @@ func (r *DiscordChannelReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	if isNewChannel {
 		if _, err := r.DiscordSession.WebhookExecute(hook.ID, hook.Token, false, &discordgo.WebhookParams{
-			Content: fmt.Sprintf("Shop **%s** has been created!", dc.Spec.ShopName),
+			Content: fmt.Sprintf("Channel **%s** is ready.", dc.Spec.ShopName),
 		}); err != nil {
 			log.Error(err, "failed to send creation notification")
 		}
