@@ -112,7 +112,7 @@ var _ = Describe("DiscordChannel Controller", func() {
 	// reconcileToReady drives the reconciler until the finalizer is added and the
 	// channel is provisioned (the first reconcile only adds the finalizer).
 	reconcileToReady := func() {
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
 			Expect(err).NotTo(HaveOccurred())
 		}
@@ -176,7 +176,7 @@ var _ = Describe("DiscordChannel Controller", func() {
 		reconcileToReady()
 		Expect(fake.createChannelCalls).To(Equal(1))
 
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
 			Expect(err).NotTo(HaveOccurred())
 		}
