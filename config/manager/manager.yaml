@@ -65,6 +65,22 @@ spec:
           - --health-probe-bind-address=:8081
         image: controller:latest
         name: manager
+        # Discord bot config for the DiscordChannel controller. optional: true so
+        # the operator still starts when Discord is not configured (the Secret is
+        # created out-of-band); Discord reconciles then fail gracefully per-object.
+        env:
+          - name: DISCORD_BOT_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: shop-operator-discord
+                key: bot-token
+                optional: true
+          - name: DISCORD_GUILD_ID
+            valueFrom:
+              secretKeyRef:
+                name: shop-operator-discord
+                key: guild-id
+                optional: true
         ports:
         - containerPort: 8081
           name: health

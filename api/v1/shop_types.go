@@ -65,10 +65,6 @@ type ShopSpec struct {
 
 	// Email address for the shop admin.
 	AdminEmail string `json:"adminEmail"`
-
-	// Name of the DiscordChannel CR to use for alerts.
-	// +optional
-	DiscordChannelRef string `json:"discordChannelRef,omitempty"`
 }
 
 type ShopStatus struct {
