@@ -35,6 +35,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
+	"github.com/bwmarrin/discordgo"
 	shopopsv1 "github.com/shopp-ops/shop-operator/api/v1"
 	"github.com/shopp-ops/shop-operator/internal/controller"
 	// +kubebuilder:scaffold:imports
@@ -186,9 +187,18 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "shop")
 		os.Exit(1)
 	}
+
+	dg, err := discordgo.New("Bot " + os.Getenv("DISCORD_BOT_TOKEN"))
+	if err != nil {
+		setupLog.Error(err, "failed to create Discord session")
+		os.Exit(1)
+	}
 	if err := (&controller.DiscordChannelReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		DiscordSession: dg,
+		GuildID:        os.Getenv("DISCORD_GUILD_ID"),
+		ChannelPrefix:  os.Getenv("DISCORD_CHANNEL_PREFIX"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "discordchannel")
 		os.Exit(1)
