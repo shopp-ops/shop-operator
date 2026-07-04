@@ -63,6 +63,11 @@ var (
 		Version: "v1",
 		Kind:    "ServiceMonitor",
 	}
+	alertmanagerConfigGVK = schema.GroupVersionKind{
+		Group:   "monitoring.coreos.com",
+		Version: "v1alpha1",
+		Kind:    "AlertmanagerConfig",
+	}
 )
 
 type deploymentConfig struct {
@@ -103,6 +108,7 @@ type ShopReconciler struct {
 // +kubebuilder:rbac:groups=mongodbcommunity.mongodb.com,resources=mongodbcommunity,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=monitoring.coreos.com,resources=alertmanagerconfigs,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -217,13 +223,14 @@ func (r *ShopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		return ctrl.Result{}, err
 	}
 
-	if err := r.reconcileIngress(ctx, shop); err != nil {
-		logger.Error(err, "Failed to reconcile Ingress")
+	if err := r.reconcileAlertmanagerConfig(ctx, shop); err != nil {
+		logger.Error(err, "Failed to reconcile AlertmanagerConfig")
 		return ctrl.Result{}, err
 	}
 
-	if err := r.reconcileDiscordChannel(ctx, shop); err != nil {
-		logger.Error(err, "Failed to send Discord notification")
+	if err := r.reconcileIngress(ctx, shop); err != nil {
+		logger.Error(err, "Failed to reconcile Ingress")
+		return ctrl.Result{}, err
 	}
 
 	if err := r.reconcileStatus(ctx, shop, apiDeployment, databaseCondition, activeDB, resolvedWalletAddress, walletCondition); err != nil {
@@ -1348,6 +1355,92 @@ func (r *ShopReconciler) reconcileServiceMonitor(ctx context.Context, shop *shop
 				},
 			},
 		}
+		return nil
+	})
+	if err != nil {
+		if apimeta.IsNoMatchError(err) {
+			// Prometheus-Operator CRDs are not installed; skip without failing.
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// discordSecretName is the Secret the per-shop DiscordChannel controller writes
+// the webhook URL into (key "webhook-url").
+func (r *ShopReconciler) discordSecretName(shop *shopopsv1.Shop) string {
+	return "discord-" + r.discordChannelName(shop)
+}
+
+// desiredAlertmanagerConfig returns an empty AlertmanagerConfig with
+// GVK/name/namespace set.
+func (r *ShopReconciler) desiredAlertmanagerConfig(shop *shopopsv1.Shop) *unstructured.Unstructured {
+	ac := &unstructured.Unstructured{}
+	ac.SetGroupVersionKind(alertmanagerConfigGVK)
+	ac.SetName(r.discordChannelName(shop))
+	ac.SetNamespace(shop.Namespace)
+	return ac
+}
+
+// alertmanagerConfigSpec routes every alert firing in the shop's namespace to
+// the shop's Discord webhook. Matching on `namespace` (a label Prometheus always
+// adds) keeps routing unique per shop without depending on custom alert labels.
+func (r *ShopReconciler) alertmanagerConfigSpec(shop *shopopsv1.Shop, secretName string) map[string]any {
+	return map[string]any{
+		"route": map[string]any{
+			"receiver":       "discord",
+			"groupBy":        []any{"alertname"},
+			"groupWait":      "30s",
+			"groupInterval":  "5m",
+			"repeatInterval": "4h",
+			"matchers": []any{
+				map[string]any{
+					"name":      "namespace",
+					"value":     shop.Namespace,
+					"matchType": "=",
+				},
+			},
+		},
+		"receivers": []any{
+			map[string]any{
+				"name": "discord",
+				"discordConfigs": []any{
+					map[string]any{
+						"apiURL": map[string]any{
+							"name": secretName,
+							"key":  "webhook-url",
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+// reconcileAlertmanagerConfig emits a per-shop AlertmanagerConfig routing the
+// shop's alerts to its Discord channel. It is gated on the DiscordChannel's
+// webhook Secret existing (so the apiURL reference is never dangling) and is a
+// no-op when the Prometheus-Operator CRDs are absent.
+func (r *ShopReconciler) reconcileAlertmanagerConfig(ctx context.Context, shop *shopopsv1.Shop) error {
+	secretName := r.discordSecretName(shop)
+
+	// Gate on the webhook Secret: the DiscordChannel controller creates it once
+	// the channel is Ready. Until then, skip to avoid a dangling apiURL ref.
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, namespacedName(shop.Namespace, secretName), secret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+
+	ac := r.desiredAlertmanagerConfig(shop)
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, ac, func() error {
+		if err := controllerutil.SetControllerReference(shop, ac, r.Scheme); err != nil {
+			return err
+		}
+		ac.Object["spec"] = r.alertmanagerConfigSpec(shop, secretName)
 		return nil
 	})
 	if err != nil {
