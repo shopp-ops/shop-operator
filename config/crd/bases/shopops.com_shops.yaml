@@ -79,9 +79,6 @@ spec:
                 required:
                 - type
                 type: object
-              discordChannelRef:
-                description: Name of the DiscordChannel CR to use for alerts.
-                type: string
               host:
                 description: Ingress hostname for the shop (e.g. myshop.example.com).
                 type: string

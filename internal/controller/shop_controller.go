@@ -1,12 +1,9 @@
 package controller
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/url"
 	"reflect"
 	"time"
@@ -94,6 +91,7 @@ type ShopReconciler struct {
 // +kubebuilder:rbac:groups=shopops.com,resources=shops,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=shopops.com,resources=shops/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=shopops.com,resources=shops/finalizers,verbs=update
+// +kubebuilder:rbac:groups=shopops.com,resources=discordchannels,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
@@ -234,6 +232,7 @@ func (r *ShopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 func (r *ShopReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&shopopsv1.Shop{}).
+		Owns(&shopopsv1.DiscordChannel{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&corev1.Secret{}).
@@ -1105,74 +1104,22 @@ func (r *ShopReconciler) reconcileIngress(ctx context.Context, shop *shopopsv1.S
 }
 
 func (r *ShopReconciler) reconcileDiscordChannel(ctx context.Context, shop *shopopsv1.Shop) error {
-	logger := log.FromContext(ctx)
-
-	if shop.Spec.DiscordChannelRef == "" {
-		return nil
+	dc := &shopopsv1.DiscordChannel{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      r.discordChannelName(shop),
+			Namespace: shop.Namespace,
+		},
 	}
 
-	if shop.Annotations["shopops.com/discord-notified"] == "true" {
-		return nil
-	}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dc, func() error {
+		dc.Spec.ShopName = r.displayName(shop)
 
-	dc := &shopopsv1.DiscordChannel{}
-	if err := r.Get(ctx, types.NamespacedName{
-		Name:      shop.Spec.DiscordChannelRef,
-		Namespace: shop.Namespace,
-	}, dc); err != nil {
-		return fmt.Errorf("failed to get DiscordChannel %s: %w", shop.Spec.DiscordChannelRef, err)
-	}
-
-	for _, c := range dc.Status.Conditions {
-		if c.Type == "Ready" && c.Status != metav1.ConditionTrue {
-			logger.Info("DiscordChannel not ready yet, skipping notification", "discordChannel", dc.Name)
-			return nil
-		}
-	}
-
-	secret := &corev1.Secret{}
-	if err := r.Get(ctx, types.NamespacedName{
-		Name:      fmt.Sprintf("discord-%s", dc.Name),
-		Namespace: dc.Namespace,
-	}, secret); err != nil {
-		return fmt.Errorf("failed to get Discord webhook secret: %w", err)
-	}
-
-	webhookURL := string(secret.Data["webhook_url"])
-	if webhookURL == "" {
-		return fmt.Errorf("webhookURL missing from secret")
-	}
-
-	if err := r.sendDiscordMessage(webhookURL, fmt.Sprintf("Shop **%s** has been created!", shop.Spec.Name)); err != nil {
-		return err
-	}
-
-	if shop.Annotations == nil {
-		shop.Annotations = map[string]string{}
-	}
-	shop.Annotations["shopops.com/discord-notified"] = "true"
-	return r.Update(ctx, shop)
-}
-
-func (r *ShopReconciler) sendDiscordMessage(webhookURL, message string) error {
-	payload, err := json.Marshal(map[string]string{
-		"content": message,
+		return controllerutil.SetControllerReference(shop, dc, r.Scheme)
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to reconcile DiscordChannel %s: %w", r.discordChannelName(shop), err)
 	}
 
-	resp, err := http.Post(webhookURL, "application/json", bytes.NewReader(payload))
-	if err != nil {
-		return fmt.Errorf("failed to send Discord message: %w", err)
-	}
-	defer func() {
-		_ = resp.Body.Close()
-	}()
-
-	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("discord API returned unexpected status %d", resp.StatusCode)
-	}
 	return nil
 }
 
@@ -1511,6 +1458,10 @@ func (r *ShopReconciler) shopURL(shop *shopopsv1.Shop) string {
 	}
 
 	return fmt.Sprintf("http://%s", shop.Spec.Host)
+}
+
+func (r *ShopReconciler) discordChannelName(shop *shopopsv1.Shop) string {
+	return fmt.Sprintf("%s-alerts", shop.Name)
 }
 
 func namespacedName(namespace, name string) types.NamespacedName {
