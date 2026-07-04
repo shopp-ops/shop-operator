@@ -130,6 +130,13 @@ func (r *ShopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		return ctrl.Result{}, err
 	}
 
+	// Ensure the per-shop DiscordChannel exists early: alert routing is
+	// independent of DB/wallet readiness, and a degraded shop still needs its
+	// alert channel. Non-fatal — Discord problems must not block deployment.
+	if err := r.reconcileDiscordChannel(ctx, shop); err != nil {
+		logger.Error(err, "Failed to reconcile DiscordChannel")
+	}
+
 	databaseURL, activeDB, databaseCondition, err := r.reconcileDatabase(ctx, shop)
 	if err != nil {
 		logger.Error(err, "Failed to reconcile database")
@@ -1112,7 +1119,7 @@ func (r *ShopReconciler) reconcileDiscordChannel(ctx context.Context, shop *shop
 	}
 
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dc, func() error {
-		dc.Spec.ShopName = r.displayName(shop)
+		dc.Spec.ShopName = shop.Name
 
 		return controllerutil.SetControllerReference(shop, dc, r.Scheme)
 	})

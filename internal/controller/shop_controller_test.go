@@ -54,7 +54,7 @@ var _ = Describe("Shop Controller", func() {
 
 			for _, obj := range []client.Object{
 				&shopopsv1.Shop{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"}},
-				&shopopsv1.DiscordChannel{ObjectMeta: metav1.ObjectMeta{Name: "test-resource-discord", Namespace: "default"}},
+				&shopopsv1.DiscordChannel{ObjectMeta: metav1.ObjectMeta{Name: "test-resource-alerts", Namespace: "default"}},
 				&shopopsv1.Wallet{ObjectMeta: metav1.ObjectMeta{Name: "test-resource-wallet", Namespace: "default"}},
 				&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "test-resource-app-secret", Namespace: "default"}},
 				&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "test-resource-admin-credentials", Namespace: "default"}},
@@ -90,7 +90,7 @@ var _ = Describe("Shop Controller", func() {
 			By("cleaning up the specific resource instance Shop")
 			for _, obj := range []client.Object{
 				&shopopsv1.Shop{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"}},
-				&shopopsv1.DiscordChannel{ObjectMeta: metav1.ObjectMeta{Name: "test-resource-discord", Namespace: "default"}},
+				&shopopsv1.DiscordChannel{ObjectMeta: metav1.ObjectMeta{Name: "test-resource-alerts", Namespace: "default"}},
 				&shopopsv1.Wallet{ObjectMeta: metav1.ObjectMeta{Name: "test-resource-wallet", Namespace: "default"}},
 				&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "test-resource-app-secret", Namespace: "default"}},
 				&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "test-resource-admin-credentials", Namespace: "default"}},
@@ -157,8 +157,8 @@ var _ = Describe("Shop Controller", func() {
 			Expect(errors.IsNotFound(err)).To(BeTrue())
 
 			discordChannel := &shopopsv1.DiscordChannel{}
-			Expect(k8sClient.Get(ctx, namespacedName("default", "test-resource-discord"), discordChannel)).To(Succeed())
-			Expect(discordChannel.Spec.ShopName).To(Equal("test-resource-discord"))
+			Expect(k8sClient.Get(ctx, namespacedName("default", "test-resource-alerts"), discordChannel)).To(Succeed())
+			Expect(discordChannel.Spec.ShopName).To(Equal("test-resource"))
 			Expect(discordChannel.OwnerReferences).NotTo(BeEmpty())
 			Expect(discordChannel.OwnerReferences[0].Kind).To(Equal("Shop"))
 			Expect(discordChannel.OwnerReferences[0].Name).To(Equal(resourceName))
