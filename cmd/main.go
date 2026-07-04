@@ -198,7 +198,6 @@ func main() {
 		Scheme:         mgr.GetScheme(),
 		DiscordSession: dg,
 		GuildID:        os.Getenv("DISCORD_GUILD_ID"),
-		ChannelPrefix:  os.Getenv("DISCORD_CHANNEL_PREFIX"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "discordchannel")
 		os.Exit(1)

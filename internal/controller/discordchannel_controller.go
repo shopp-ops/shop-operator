@@ -1,11 +1,8 @@
 package controller
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 
 	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -17,7 +14,6 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	shopopsv1 "github.com/shopp-ops/shop-operator/api/v1"
-	"github.com/shopp-ops/shop-operator/internal/utils"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -28,9 +24,8 @@ const discordChannelFinalizer = "shopops.com/discord-channel-finalizer"
 type DiscordChannelReconciler struct {
 	client.Client
 	Scheme         *runtime.Scheme
-	DiscordSession *discordgo.Session
+	DiscordSession DiscordAPI
 	GuildID        string
-	ChannelPrefix  string
 }
 
 // +kubebuilder:rbac:groups=shopops.com,resources=discordchannels,verbs=get;list;watch;create;update;patch;delete
@@ -58,12 +53,9 @@ func (r *DiscordChannelReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{Requeue: true}, nil
 	}
 
-	channelID := dc.Status.ChannelID
-	isNewChannel := false
-
-	hashVal := utils.ShortHash(dc.Namespace + "/" + dc.Spec.ShopName)
-
-	channelName := r.ChannelPrefix + "-" + dc.Spec.ShopName + "-alerts-" + hashVal
+	// The shop name already carries a unique slug, so it is a stable, unique,
+	// idempotent Discord channel name on its own — no prefix or hash needed.
+	channelName := dc.Spec.ShopName
 
 	channelID, isNewChannel, err := r.ensureChannel(
 		dc.Status.ChannelID,
@@ -82,43 +74,43 @@ func (r *DiscordChannelReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	dc.Status.ChannelID = channelID
 
-	if err := r.reconcileWebhookSecret(ctx, dc, dc.Status.ChannelID); err != nil {
+	hook, err := r.reconcileWebhookSecret(ctx, dc, dc.Status.ChannelID)
+	if err != nil {
 		log.Error(err, "failed to reconcile webhook secret")
 		_ = r.setCondition(ctx, dc, metav1.ConditionFalse, "WebhookFailed", err.Error())
 		return ctrl.Result{}, err
 	}
 
 	if isNewChannel {
-		webhookURL, err := r.getWebhookURL(ctx, dc)
-		if err != nil {
-			log.Error(err, "failed to get webhook URL for notification")
-		} else {
-			if err := r.sendDiscordMessage(webhookURL, fmt.Sprintf("Shop **%s** has been created!", dc.Spec.ShopName)); err != nil {
-				log.Error(err, "failed to send creation notification")
-			}
+		if _, err := r.DiscordSession.WebhookExecute(hook.ID, hook.Token, false, &discordgo.WebhookParams{
+			Content: fmt.Sprintf("Shop **%s** has been created!", dc.Spec.ShopName),
+		}); err != nil {
+			log.Error(err, "failed to send creation notification")
 		}
 	}
 
 	return ctrl.Result{}, r.setCondition(ctx, dc, metav1.ConditionTrue, "ChannelReady", "Discord channel and webhook are ready")
 }
 
-func (r *DiscordChannelReconciler) reconcileWebhookSecret(ctx context.Context, dc *shopopsv1.DiscordChannel, channelID string) error {
+// reconcileWebhookSecret ensures a webhook exists on the channel and its URL is
+// stored in the Secret discord-<name>. It returns the webhook so the caller can
+// post directly to it (e.g. the creation notification) without re-reading it.
+func (r *DiscordChannelReconciler) reconcileWebhookSecret(ctx context.Context, dc *shopopsv1.DiscordChannel, channelID string) (*discordgo.Webhook, error) {
 	hooks, err := r.DiscordSession.ChannelWebhooks(channelID)
 	if err != nil {
-		return fmt.Errorf("failed to list webhooks: %w", err)
+		return nil, fmt.Errorf("failed to list webhooks: %w", err)
 	}
 
-	var webhookURL string
+	var hook *discordgo.Webhook
 	if len(hooks) > 0 {
-		h := hooks[0]
-		webhookURL = fmt.Sprintf("https://discord.com/api/webhooks/%s/%s", h.ID, h.Token)
+		hook = hooks[0]
 	} else {
-		hook, err := r.DiscordSession.WebhookCreate(channelID, dc.Spec.ShopName, "")
+		hook, err = r.DiscordSession.WebhookCreate(channelID, dc.Spec.ShopName, "")
 		if err != nil {
-			return fmt.Errorf("failed to create webhook: %w", err)
+			return nil, fmt.Errorf("failed to create webhook: %w", err)
 		}
-		webhookURL = fmt.Sprintf("https://discord.com/api/webhooks/%s/%s", hook.ID, hook.Token)
 	}
+	webhookURL := fmt.Sprintf("https://discord.com/api/webhooks/%s/%s", hook.ID, hook.Token)
 
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
@@ -132,7 +124,7 @@ func (r *DiscordChannelReconciler) reconcileWebhookSecret(ctx context.Context, d
 		}
 		return controllerutil.SetControllerReference(dc, secret, r.Scheme)
 	})
-	return err
+	return hook, err
 }
 
 func (r *DiscordChannelReconciler) handleDeletion(ctx context.Context, dc *shopopsv1.DiscordChannel) (ctrl.Result, error) {
@@ -140,8 +132,11 @@ func (r *DiscordChannelReconciler) handleDeletion(ctx context.Context, dc *shopo
 
 	if controllerutil.ContainsFinalizer(dc, discordChannelFinalizer) {
 		if dc.Status.ChannelID != "" {
+			// Best-effort delete: a lost bot token or unreachable API must not
+			// wedge Shop teardown, so we remove the finalizer regardless. The
+			// Discord channel may be orphaned in that case.
 			if _, err := r.DiscordSession.ChannelDelete(dc.Status.ChannelID); err != nil {
-				log.Error(err, "failed to delete Discord channel, will retry", "channelID", dc.Status.ChannelID)
+				log.Error(err, "failed to delete Discord channel, leaving it orphaned", "channelID", dc.Status.ChannelID)
 			} else {
 				log.Info("deleted Discord channel", "channelID", dc.Status.ChannelID)
 			}
@@ -153,21 +148,6 @@ func (r *DiscordChannelReconciler) handleDeletion(ctx context.Context, dc *shopo
 	}
 
 	return ctrl.Result{}, nil
-}
-
-func (r *DiscordChannelReconciler) getWebhookURL(ctx context.Context, dc *shopopsv1.DiscordChannel) (string, error) {
-	secret := &corev1.Secret{}
-	if err := r.Get(ctx, client.ObjectKey{
-		Name:      fmt.Sprintf("discord-%s", dc.Name),
-		Namespace: dc.Namespace,
-	}, secret); err != nil {
-		return "", err
-	}
-	url := string(secret.Data["webhook-url"])
-	if url == "" {
-		return "", fmt.Errorf("webhook-url missing from secret")
-	}
-	return url, nil
 }
 
 func (r *DiscordChannelReconciler) ensureChannel(channelID, channelName string) (string, bool, error) {
@@ -221,26 +201,6 @@ func (r *DiscordChannelReconciler) findChannelByName(name string) (*discordgo.Ch
 	}
 
 	return nil, nil
-}
-
-func (r *DiscordChannelReconciler) sendDiscordMessage(webhookURL, message string) error {
-	payload, err := json.Marshal(map[string]string{
-		"content": message,
-	})
-	if err != nil {
-		return err
-	}
-
-	resp, err := http.Post(webhookURL, "application/json", bytes.NewReader(payload))
-	if err != nil {
-		return fmt.Errorf("failed to send Discord message: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("Discord API returned unexpected status %d", resp.StatusCode)
-	}
-	return nil
 }
 
 func (r *DiscordChannelReconciler) setCondition(ctx context.Context, dc *shopopsv1.DiscordChannel, status metav1.ConditionStatus, reason, message string) error {
