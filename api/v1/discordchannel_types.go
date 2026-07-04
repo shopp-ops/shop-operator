@@ -24,12 +24,13 @@ import (
 type DiscordChannelSpec struct {
 
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:Pattern=`^https://discord\.com/api/webhooks/\d+/[\w-]+$`
-	WebHookURL string `json:"webhookURL"`
+	ShopName string `json:"shopName"`
 }
 
 // DiscordChannelStatus defines the observed state of DiscordChannel.
 type DiscordChannelStatus struct {
+	// +optional
+	ChannelID string `json:"channelID,omitempty"`
 	// The status of each condition is one of True, False, or Unknown.
 	// +listType=map
 	// +listMapKey=type
