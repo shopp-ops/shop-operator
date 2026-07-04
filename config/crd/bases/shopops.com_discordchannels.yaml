@@ -43,15 +43,16 @@ spec:
           spec:
             description: spec defines the desired state of DiscordChannel
             properties:
-              webhookURL:
-                pattern: ^https://discord\.com/api/webhooks/\d+/[\w-]+$
+              shopName:
                 type: string
             required:
-            - webhookURL
+            - shopName
             type: object
           status:
             description: status defines the observed state of DiscordChannel
             properties:
+              channelID:
+                type: string
               conditions:
                 description: The status of each condition is one of True, False, or
                   Unknown.
