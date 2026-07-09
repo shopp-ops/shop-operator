@@ -68,6 +68,11 @@ var (
 		Version: "v1alpha1",
 		Kind:    "AlertmanagerConfig",
 	}
+	prometheusRuleGVK = schema.GroupVersionKind{
+		Group:   "monitoring.coreos.com",
+		Version: "v1",
+		Kind:    "PrometheusRule",
+	}
 )
 
 type deploymentConfig struct {
@@ -109,6 +114,8 @@ type ShopReconciler struct {
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=alertmanagerconfigs,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=monitoring.coreos.com,resources=prometheusrules,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -228,6 +235,16 @@ func (r *ShopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		return ctrl.Result{}, err
 	}
 
+	if err := r.reconcilePrometheusRule(ctx, shop); err != nil {
+		logger.Error(err, "Failed to reconcile PrometheusRule")
+		return ctrl.Result{}, err
+	}
+
+	if err := r.reconcileDashboard(ctx, shop); err != nil {
+		logger.Error(err, "Failed to reconcile dashboard ConfigMap")
+		return ctrl.Result{}, err
+	}
+
 	if err := r.reconcileIngress(ctx, shop); err != nil {
 		logger.Error(err, "Failed to reconcile Ingress")
 		return ctrl.Result{}, err
@@ -250,6 +267,7 @@ func (r *ShopReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&corev1.Secret{}).
+		Owns(&corev1.ConfigMap{}).
 		Owns(&networkingv1.Ingress{}).
 		Owns(&batchv1.Job{}).
 		Named("shop").

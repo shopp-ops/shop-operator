@@ -7,16 +7,7 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - pods
-  verbs:
-  - delete
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - ""
-  resources:
+  - configmaps
   - secrets
   - serviceaccounts
   - services
@@ -27,6 +18,16 @@ rules:
   - list
   - patch
   - update
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - delete
+  - get
+  - list
+  - patch
   - watch
 - apiGroups:
   - apps
@@ -68,6 +69,7 @@ rules:
   - monitoring.coreos.com
   resources:
   - alertmanagerconfigs
+  - prometheusrules
   - servicemonitors
   verbs:
   - create
