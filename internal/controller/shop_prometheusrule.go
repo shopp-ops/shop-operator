@@ -48,8 +48,12 @@ func (r *ShopReconciler) desiredPrometheusRule(shop *shopopsv1.Shop) *unstructur
 func (r *ShopReconciler) prometheusRuleSpec(shop *shopopsv1.Shop) map[string]any {
 	ns := shop.Namespace
 	labels := map[string]any{
-		"severity":         "warning",
-		"shopops.com/shop": shop.Name,
+		"severity": "warning",
+		// Prometheus label names must match [a-zA-Z_][a-zA-Z0-9_]* — unlike
+		// Kubernetes object labels (used elsewhere in this package as
+		// "shopops.com/shop"), dots and slashes are rejected outright by the
+		// PrometheusRule admission webhook ("invalid label name").
+		"shop": shop.Name,
 	}
 
 	return map[string]any{

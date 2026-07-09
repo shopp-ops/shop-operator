@@ -17,9 +17,15 @@ limitations under the License.
 package controller
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// prometheusLabelNameRE is Prometheus's own label-name grammar
+// ([a-zA-Z_][a-zA-Z0-9_]*) — dots and slashes (valid in Kubernetes object
+// labels) are rejected outright by the PrometheusRule admission webhook.
+var prometheusLabelNameRE = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 func TestDesiredPrometheusRuleIdentity(t *testing.T) {
 	r := &ShopReconciler{}
@@ -75,8 +81,13 @@ func TestPrometheusRuleSpecHasThreeAlertsScopedToNamespace(t *testing.T) {
 		}
 
 		labels, ok := rule["labels"].(map[string]any)
-		if !ok || labels["shopops.com/shop"] != shop.Name {
-			t.Errorf("alert %s labels = %#v, want shopops.com/shop=%q", name, labels, shop.Name)
+		if !ok || labels["shop"] != shop.Name {
+			t.Errorf("alert %s labels = %#v, want shop=%q", name, labels, shop.Name)
+		}
+		for key := range labels {
+			if !prometheusLabelNameRE.MatchString(key) {
+				t.Errorf("alert %s has invalid Prometheus label name %q (must match %s)", name, key, prometheusLabelNameRE.String())
+			}
 		}
 	}
 	for alert, seen := range wantAlerts {
