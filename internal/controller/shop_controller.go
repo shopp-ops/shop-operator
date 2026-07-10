@@ -1409,7 +1409,7 @@ func (r *ShopReconciler) alertmanagerConfigSpec(shop *shopopsv1.Shop, secretName
 		"route": map[string]any{
 			"receiver":       "discord",
 			"groupBy":        []any{"alertname"},
-			"groupWait":      "30s",
+			"groupWait":      "10s",
 			"groupInterval":  "5m",
 			"repeatInterval": "4h",
 			"matchers": []any{

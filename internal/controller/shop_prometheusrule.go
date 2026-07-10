@@ -68,7 +68,7 @@ func (r *ShopReconciler) prometheusRuleSpec(shop *shopopsv1.Shop) map[string]any
 								`sum(rate(http_requests_total{namespace=%q}[5m])) by (namespace) > 0.05`,
 							ns, ns,
 						),
-						"for":    "5m",
+						"for":    "1m",
 						"labels": labels,
 						"annotations": map[string]any{
 							"summary":     fmt.Sprintf("High 5xx rate for shop %s", shop.Name),
@@ -81,7 +81,7 @@ func (r *ShopReconciler) prometheusRuleSpec(shop *shopopsv1.Shop) map[string]any
 							`histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{namespace=%q}[5m])) by (le, namespace)) > 1`,
 							ns,
 						),
-						"for":    "5m",
+						"for":    "1m",
 						"labels": labels,
 						"annotations": map[string]any{
 							"summary":     fmt.Sprintf("High p95 latency for shop %s", shop.Name),
@@ -94,11 +94,11 @@ func (r *ShopReconciler) prometheusRuleSpec(shop *shopopsv1.Shop) map[string]any
 							`kube_deployment_status_replicas_available{namespace=%q, deployment=~%q} == 0`,
 							ns, fmt.Sprintf("%s-(api|web)", shop.Name),
 						),
-						"for":    "2m",
+						"for":    "1m",
 						"labels": labels,
 						"annotations": map[string]any{
 							"summary":     fmt.Sprintf("Shop %s has a deployment with zero available replicas", shop.Name),
-							"description": "The api or web Deployment for this shop has had zero available replicas for 2m.",
+							"description": "The api or web Deployment for this shop has had zero available replicas for 1m.",
 						},
 					},
 				},
