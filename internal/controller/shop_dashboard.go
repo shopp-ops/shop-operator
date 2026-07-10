@@ -131,19 +131,22 @@ var dashboardJSONTemplate = template.Must(template.New("dashboard").Parse(`{
       "id": 1, "title": "Total HTTP Requests (24h)", "type": "stat",
       "datasource": {"type": "prometheus"},
       "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
-      "targets": [{"expr": "sum(increase(http_requests_total{namespace=\"{{.Namespace}}\"}[24h]))", "legendFormat": "requests"}]
+      "fieldConfig": {"defaults": {"decimals": 0}},
+      "targets": [{"expr": "sum(increase(http_requests_total{namespace=\"{{.Namespace}}\"}[24h])) or vector(0)", "legendFormat": "requests"}]
     },
     {
       "id": 2, "title": "Successful 2xx/3xx (24h)", "type": "stat",
       "datasource": {"type": "prometheus"},
       "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
-      "targets": [{"expr": "sum(increase(http_requests_total{namespace=\"{{.Namespace}}\",status=~\"2..|3..\"}[24h]))", "legendFormat": "2xx/3xx"}]
+      "fieldConfig": {"defaults": {"decimals": 0}},
+      "targets": [{"expr": "sum(increase(http_requests_total{namespace=\"{{.Namespace}}\",status=~\"2..|3..\"}[24h])) or vector(0)", "legendFormat": "2xx/3xx"}]
     },
     {
       "id": 3, "title": "Failed 4xx/5xx (24h)", "type": "stat",
       "datasource": {"type": "prometheus"},
       "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
-      "targets": [{"expr": "sum(increase(http_requests_total{namespace=\"{{.Namespace}}\",status=~\"4..|5..\"}[24h]))", "legendFormat": "4xx/5xx"}]
+      "fieldConfig": {"defaults": {"decimals": 0}},
+      "targets": [{"expr": "sum(increase(http_requests_total{namespace=\"{{.Namespace}}\",status=~\"4..|5..\"}[24h])) or vector(0)", "legendFormat": "4xx/5xx"}]
     },
     {
       "id": 4, "title": "p95 Latency", "type": "stat",
@@ -211,19 +214,19 @@ var dashboardJSONTemplate = template.Must(template.New("dashboard").Parse(`{
       "datasource": {"type": "prometheus"},
       "gridPos": {"h": 6, "w": 8, "x": 8, "y": 28},
       "fieldConfig": {"defaults": {"unit": "decgbytes"}},
-      "targets": [{"expr": "sum(increase(nginx_ingress_controller_response_size_sum{namespace=\"{{.Namespace}}\"}[24h])) / 1e9", "legendFormat": "GB"}]
+      "targets": [{"expr": "sum(increase(nginx_ingress_controller_response_size_sum{exported_namespace=\"{{.Namespace}}\"}[24h])) / 1e9 or vector(0)", "legendFormat": "GB"}]
     },
     {
       "id": 13, "title": "Unique Visitors (24h)", "type": "stat",
       "datasource": {"type": "loki"},
       "gridPos": {"h": 6, "w": 8, "x": 16, "y": 28},
-      "targets": [{"expr": "count(count by (ip) (count_over_time({namespace=\"{{.Namespace}}\"} | json | ip != \"\" [24h])))"}]
+      "targets": [{"expr": "count(count by (req_ip, req_userAgent) (count_over_time({namespace=\"{{.Namespace}}\"} | json | req_ip != \"\" [24h]))) or vector(0)"}]
     },
     {
       "id": 14, "title": "Top 404 Endpoints (24h)", "type": "table",
       "datasource": {"type": "loki"},
       "gridPos": {"h": 8, "w": 12, "x": 0, "y": 34},
-      "targets": [{"expr": "topk(10, sum by (url) (count_over_time({namespace=\"{{.Namespace}}\"} | json | res_statusCode = \"404\" [24h])))", "format": "table"}]
+      "targets": [{"expr": "topk(10, sum by (req_url) (count_over_time({namespace=\"{{.Namespace}}\"} | json | res_statusCode = \"404\" [24h])))", "format": "table"}]
     },
     {
       "id": 15, "title": "Traces", "type": "text",
