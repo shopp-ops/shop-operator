@@ -218,13 +218,13 @@ var dashboardJSONTemplate = template.Must(template.New("dashboard").Parse(`{
     },
     {
       "id": 13, "title": "Unique Visitors (24h)", "type": "stat",
-      "datasource": {"type": "loki"},
+      "datasource": {"type": "loki", "uid": "loki"},
       "gridPos": {"h": 6, "w": 8, "x": 16, "y": 28},
       "targets": [{"expr": "count(count by (req_ip, req_userAgent) (count_over_time({namespace=\"{{.Namespace}}\"} | json | req_ip != \"\" [24h]))) or vector(0)"}]
     },
     {
       "id": 14, "title": "Top 404 Endpoints (24h)", "type": "table",
-      "datasource": {"type": "loki"},
+      "datasource": {"type": "loki", "uid": "loki"},
       "gridPos": {"h": 8, "w": 12, "x": 0, "y": 34},
       "targets": [{"expr": "topk(10, sum by (req_url) (count_over_time({namespace=\"{{.Namespace}}\"} | json | res_statusCode = \"404\" [24h])))", "format": "table"}]
     },
